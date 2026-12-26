@@ -57,6 +57,21 @@ not yet been run on RG SP hardware; see the
 [port plan](https://github.com/kek/mayonnaios/blob/trunk/docs/rgsp-port-plan.md).
 Write it only to a spare card, never the stock OS card.
 
+### On NixOS
+
+The flake provides the tools. Build the system once in its own checkout, then
+the firmware here:
+
+```console
+$ (cd ../nerves_system_rgsp && nix run .#build)
+$ nix develop .#rgsp
+$ mix deps.get
+$ mix firmware
+```
+
+The `rgsp` shell sets `MIX_TARGET`; the WiFi variables are still yours to set.
+Plain `nix develop` is the shell for host development and `mix test`.
+
 ## Write the first SD card
 
 Back up anything needed from the card. `mix burn` is destructive and asks which

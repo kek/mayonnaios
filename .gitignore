@@ -19,3 +19,6 @@ erl_crash.dump
 # Pickles installed during host development (config/host.exs); the sources
 # under pickles/ are what is committed.
 /.pickles/
+
+# Mix archives installed by flake.nix
+/.nix-mix/
