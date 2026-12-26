@@ -48,6 +48,15 @@
             mix archive.install hex nerves_bootstrap "~> 1.17" --force)
         fi
       '';
+
+      # Firmware for one board. The host's cairo and freetype are left out on
+      # purpose: the driver must link the ones in the Nerves system.
+      firmwareShell = target: pkgs.mkShell {
+        packages = common;
+        MIX_TARGET = target;
+        SCENIC_LOCAL_TARGET = "cairo-fb";
+        shellHook = setup;
+      };
     in
     {
       devShells.${system} = {
@@ -60,14 +69,8 @@
           '' + setup;
         };
 
-        # Firmware for the RG SP. The host's cairo and freetype are left out on
-        # purpose: the driver must link the ones in the Nerves system.
-        rgsp = pkgs.mkShell {
-          packages = common;
-          MIX_TARGET = "rgsp";
-          SCENIC_LOCAL_TARGET = "cairo-fb";
-          shellHook = setup;
-        };
+        rg40xxv = firmwareShell "rg40xxv";
+        rgsp = firmwareShell "rgsp";
       };
     };
 }

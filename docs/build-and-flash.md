@@ -63,13 +63,14 @@ The flake provides the tools. Build the system once in its own checkout, then
 the firmware here:
 
 ```console
-$ (cd ../nerves_system_rgsp && nix run .#build)
-$ nix develop .#rgsp
+$ (cd ../nerves_system_rg40xxv && nix run .#build)
+$ nix develop .#rg40xxv
 $ mix deps.get
 $ mix firmware
 ```
 
-The `rgsp` shell sets `MIX_TARGET`; the WiFi variables are still yours to set.
+For the RG SP, use `../nerves_system_rgsp` and `nix develop .#rgsp`. These shells
+set `MIX_TARGET`; the WiFi variables are still yours to set.
 Plain `nix develop` is the shell for host development and `mix test`.
 
 ## Write the first SD card
