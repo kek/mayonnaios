@@ -70,7 +70,8 @@ $ mix firmware
 ```
 
 For the RG SP, use `../nerves_system_rgsp` and `nix develop .#rgsp`. These shells
-set `MIX_TARGET`; the WiFi variables are still yours to set.
+set `MIX_TARGET`; the WiFi variables are still yours to set. For a single command,
+`nix run .#rgsp -- mix firmware` does the same without opening a shell.
 Plain `nix develop` is the shell for host development and `mix test`.
 
 ## Write the first SD card

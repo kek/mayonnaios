@@ -49,13 +49,26 @@
         fi
       '';
 
-      # Firmware for one board. The host's cairo and freetype are left out on
+      # Firmware for one board. The Nerves system's host tools were built by
+      # Buildroot for a conventional filesystem layout -- its escript, which
+      # runs rebar3, wants a libstdc++ where the loader looks for one -- so this
+      # cannot be a mkShell. The host's cairo and freetype are left out on
       # purpose: the driver must link the ones in the Nerves system.
-      firmwareShell = target: pkgs.mkShell {
-        packages = common;
-        MIX_TARGET = target;
-        SCENIC_LOCAL_TARGET = "cairo-fb";
-        shellHook = setup;
+      firmwareEnv = target: pkgs.buildFHSEnv {
+        name = "mayonnaios-${target}";
+        targetPkgs = p: common ++ (with p; [
+          stdenv.cc.cc.lib zlib ncurses openssl
+          bash coreutils diffutils file findutils gawk gnugrep gnused patch
+          bc cpio curl perl python3 rsync unzip wget which xz
+        ]);
+        profile = ''
+          export MIX_TARGET=${target} SCENIC_LOCAL_TARGET=cairo-fb
+          unset LD_LIBRARY_PATH
+        '' + setup;
+        # `nix run .#board -- cmd args` runs a command, without one a shell.
+        runScript = pkgs.writeShellScript "mayonnaios-${target}-run" ''
+          if [ $# -eq 0 ]; then exec bash; else exec "$@"; fi
+        '';
       };
     in
     {
@@ -69,8 +82,13 @@
           '' + setup;
         };
 
-        rg40xxv = firmwareShell "rg40xxv";
-        rgsp = firmwareShell "rgsp";
+        rg40xxv = (firmwareEnv "rg40xxv").env;
+        rgsp = (firmwareEnv "rgsp").env;
+      };
+
+      packages.${system} = {
+        rg40xxv = firmwareEnv "rg40xxv";
+        rgsp = firmwareEnv "rgsp";
       };
     };
 }
