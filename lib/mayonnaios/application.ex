@@ -196,6 +196,10 @@ defmodule MayonnaiOS.Application do
         # repair.
         MayonnaiOS.AppPartition.Startup,
 
+        # Loads the CPU frequency driver, which nothing else does. Until then
+        # the cores run at U-Boot's fixed speed on too little voltage.
+        MayonnaiOS.CpuFrequency.Startup,
+
         # Takes the mixer to 0% with the output path switched on, so the
         # device starts silent by decision rather than by inheritance -- and
         # so "silent" means the volume is down rather than the speaker being

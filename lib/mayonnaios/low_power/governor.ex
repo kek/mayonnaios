@@ -2,10 +2,11 @@ defmodule MayonnaiOS.LowPower.Governor do
   @moduledoc """
   Puts every cpufreq policy on `powersave`, and back on what it was.
 
-  This one does nothing on the firmware it was written against, and that is
-  worth stating first: `/sys/devices/system/cpu/cpufreq` is **empty** on this
-  board. Not a policy pinned to a single operating point -- no policy at all,
-  and so also no cooling device, which is why `/sys/class/thermal` lists four
+  This one did nothing on the firmware it was written against:
+  `/sys/devices/system/cpu/cpufreq` is **empty** on this board until
+  `MayonnaiOS.CpuFrequency` loads the driver at boot. Without that, there
+  is not a policy pinned to a single operating point but no policy at all, and
+  so also no cooling device, which is why `/sys/class/thermal` lists four
   zones with a `step_wise` governor and nothing to throttle with.
 
   The cause is one character in the system repo. The device tree is ready:
@@ -15,13 +16,11 @@ defmodule MayonnaiOS.LowPower.Governor do
   `CONFIG_CPUFREQ_DT=y` is not enough on its own: `cpufreq-dt-platdev.c` binds
   plain `operating-points-v2` tables, while `sun50i-cpufreq-nvmem.c` is what
   reads the grade, sets `opp-supported-hw` and only then registers the
-  cpufreq-dt device. It is `=m`, and this system has no initramfs and
-  modprobes nothing, so the module ships on the device and has never loaded.
+  cpufreq-dt device. It is `=m`, and nothing asks for it by itself.
   `kek/nerves_system_rg40xxv#6` makes it `=y`.
 
-  So this module is written now and no-ops now. When that lands, twelve
-  operating points from 480 MHz to 1.512 GHz appear with a voltage rail behind
-  them, and a dark panel stops costing the top one.
+  With it loaded, operating points from 480 MHz up appear with a voltage rail
+  behind them, and a dark panel stops costing the top one.
 
   ## Why remember rather than assume
 
@@ -52,7 +51,7 @@ defmodule MayonnaiOS.LowPower.Governor do
   @doc """
   Set `powersave` everywhere, remembering what each policy had.
 
-  `:noop` when there are no policies, which is this board today and every
+  `:noop` when there are no policies: the driver did not load, or this is a
   development laptop.
   """
   @spec enter() :: [{String.t(), String.t()}] | :noop
@@ -100,7 +99,9 @@ defmodule MayonnaiOS.LowPower.Governor do
     end)
   end
 
-  defp governor_files do
+  @doc "Every policy's `scaling_governor` file; empty until a cpufreq driver has loaded."
+  @spec governor_files() :: [String.t()]
+  def governor_files do
     case File.ls(dir()) do
       {:ok, entries} ->
         entries
