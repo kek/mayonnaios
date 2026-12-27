@@ -37,6 +37,43 @@ slowly; after a button press, the current frame returns under a solid green LED.
 `MayonnaiOS.Sleep.asleep?/0` reports the last backlight value written, not an
 independent optical measurement.
 
+A RetroArch game is paused for as long as the device sleeps. Other programs, such
+as Moonlight, keep running behind the dark panel unless deep sleep is on.
+
+## Save and power off
+
+**Status:** **Experimental**; a 30 min power-off and the return to the game have
+worked on an RG SP. Untested on RG40XXV.
+
+**System → Save & power off** chooses how long the device may sleep before it
+switches itself off: off (the default), 30 min, 2 h or 8 h.
+
+With a time chosen, going to sleep also takes a snapshot of the running RetroArch
+game. Waking discards it. If the device powers off instead, the next start
+continues the game by itself, once. This also covers a battery that runs out while
+asleep.
+
+- In-game saves and your own save states are not touched.
+- It powers off early at 5% battery, and not at all while charging.
+- If the game could not be saved, for example because its core has no save states,
+  the device stays asleep rather than lose progress.
+- A snapshot is discarded when another program is started first, or when its core
+  has been updated.
+
+## Deep sleep
+
+**Status:** **Experimental**; not yet tried on a device.
+
+**System → Deep sleep** suspends to RAM instead of only turning things off. The row
+appears only on a device whose bootloader supports it. A firmware upgrade does not
+replace the bootloader, so the SD card has to be written afresh first.
+
+WiFi and everything else stops while asleep. The power key or the lid wakes it. If
+suspending fails three times in a row, the device falls back to ordinary sleep.
+
+The two settings are independent. With both on, the device sleeps deeply, wakes
+itself when the time is up, and powers off.
+
 ## Power off orderly
 
 Use **Select+Menu**, or choose **System → Power off** and confirm with **Y**.

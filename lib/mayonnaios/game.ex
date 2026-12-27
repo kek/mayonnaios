@@ -34,11 +34,13 @@ defmodule MayonnaiOS.Game do
     with {:ok, core} <- core_for(system),
          %{} = retroarch <- retroarch() do
       {:ok,
-       %{
-         retroarch
-         | name: Path.basename(rom_path),
-           args: retroarch.args ++ ["-L", core.path, rom_path]
-       }}
+       retroarch
+       |> Map.merge(%{
+         name: Path.basename(rom_path),
+         args: retroarch.args ++ ["-L", core.path, rom_path]
+       })
+       # What `MayonnaiOS.Resume` needs to start this same game again.
+       |> Map.put(:game, %{system: system, rom: rom_path, core: core.path})}
     else
       nil -> {:error, :no_retroarch}
       error -> error

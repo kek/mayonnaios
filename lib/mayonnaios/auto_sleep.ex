@@ -30,18 +30,7 @@ defmodule MayonnaiOS.AutoSleep do
   @doc "Persist a new automatic-sleep policy."
   @spec set(boolean()) :: :ok | {:error, File.posix()}
   def set(enabled) when is_boolean(enabled) do
-    path = path()
-    temporary = path <> ".tmp"
-
-    with :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- File.write(temporary, if(enabled, do: "enabled\n", else: "disabled\n")),
-         :ok <- File.rename(temporary, path) do
-      :ok
-    else
-      {:error, _reason} = error ->
-        File.rm(temporary)
-        error
-    end
+    MayonnaiOS.Setting.write(path(), if(enabled, do: "enabled", else: "disabled"))
   end
 
   @doc "Flip and persist the policy, returning its new value."

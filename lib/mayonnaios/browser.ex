@@ -95,7 +95,7 @@ defmodule MayonnaiOS.Browser do
   cursor.
   """
 
-  alias MayonnaiOS.{AutoSleep, Files, Game, Library, Pickles, Programs}
+  alias MayonnaiOS.{AutoSleep, DeepSleep, Files, Game, Library, Pickles, PowerOffAfter, Programs}
   alias MayonnaiOS.Browser.View
 
   @typedoc "One entry in a column."
@@ -773,6 +773,15 @@ defmodule MayonnaiOS.Browser do
               "Automatic sleep: #{if(AutoSleep.enabled?(), do: "on", else: "off")}",
               :toggle_auto_sleep
             )
+          )
+        ] ++
+        deep_sleep_row() ++
+        [
+          program_node(
+            builtin(
+              "Save & power off: #{PowerOffAfter.label(PowerOffAfter.minutes())}",
+              :cycle_power_off_after
+            )
           ),
           program_node(builtin("Theme", :cycle_theme))
         ] ++
@@ -818,6 +827,16 @@ defmodule MayonnaiOS.Browser do
 
   # A verb of the launcher's own, shaped like a config row so the launcher's
   # `start_program/2` needs no second vocabulary for it.
+  # Only where the boot firmware can do it. See `MayonnaiOS.DeepSleep`.
+  defp deep_sleep_row do
+    if DeepSleep.available?() do
+      label = if DeepSleep.enabled?(), do: "on", else: "off"
+      [program_node(builtin("Deep sleep: #{label}", :toggle_deep_sleep))]
+    else
+      []
+    end
+  end
+
   defp builtin(name, action) do
     %{
       name: name,

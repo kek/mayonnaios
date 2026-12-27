@@ -228,7 +228,9 @@ config :mayonnaios, :programs, [
       "/root/bundles/retroarch/current/share/retroarch/retroarch.cfg" <>
         "|/root/.config/retroarch/mayonnaios.cfg"
     ],
-    needs_udev: true
+    needs_udev: true,
+    # Its stdin, for `MayonnaiOS.Resume`. See `Launcher.command_line/1`.
+    commands: "/tmp/retroarch-commands"
   },
   # Game streaming from a Sunshine or GeForce host, decoded in software on
   # the A53s and drawn through SDL on the same KMS stack RetroArch uses.

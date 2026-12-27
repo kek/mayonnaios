@@ -90,6 +90,10 @@ defmodule MayonnaiOS.LowPower do
   # why the renderer is the outer layer and the cores the inner one.
   @steps [Renderer, Radio, Governor, Cpus]
 
+  # What has to be quiet before the kernel suspends. The kernel takes the cores
+  # down and settles the clock itself, so those two steps only get in its way.
+  @before_suspend [Renderer, Radio]
+
   @typedoc """
   What `leave/1` needs in order to put one step back, opaque to everyone else.
   """
@@ -101,11 +105,14 @@ defmodule MayonnaiOS.LowPower do
   Never fails: a step that cannot run is logged and left out of the list, so
   the caller has nothing to decide. Whether the device is asleep is the
   backlight's answer and `MayonnaiOS.Sleep`'s to give.
+
+  `:before_suspend` is the part deep sleep needs, and `:after_failed_suspend`
+  the rest of it, for a device that turned out not to suspend.
   """
-  @spec enter() :: undo()
-  def enter do
+  @spec enter(:all | :before_suspend | :after_failed_suspend) :: undo()
+  def enter(which \\ :all) do
     if enabled?() do
-      Enum.flat_map(@steps, &apply_step/1)
+      which |> steps() |> Enum.flat_map(&apply_step/1)
     else
       Logger.debug("[low_power] disabled by configuration")
       []
@@ -141,6 +148,10 @@ defmodule MayonnaiOS.LowPower do
   """
   @spec enabled?() :: boolean()
   def enabled?, do: Application.get_env(:mayonnaios, :low_power_sleep, true)
+
+  defp steps(:all), do: @steps
+  defp steps(:before_suspend), do: @before_suspend
+  defp steps(:after_failed_suspend), do: @steps -- @before_suspend
 
   defp apply_step(step) do
     case run(fn -> step.enter() end) do

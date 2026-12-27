@@ -215,6 +215,7 @@ defmodule MayonnaiOS.Launcher do
   alias MayonnaiOS.{
     AutoSleep,
     Browser,
+    DeepSleep,
     Device,
     Files,
     Game,
@@ -223,6 +224,8 @@ defmodule MayonnaiOS.Launcher do
     LowPower,
     Panel,
     Power,
+    PowerOffAfter,
+    Resume,
     Sleep,
     Splash,
     Theme
@@ -313,6 +316,26 @@ defmodule MayonnaiOS.Launcher do
   # watches or uses another controller, so they disable this timer entirely.
   @idle_sleep_ms :timer.minutes(3)
 
+  # Between going dark and suspending: long enough for WiFi to go down and for
+  # the release of the power key to arrive, which would otherwise wake it.
+  @settle_ms 2_000
+
+  # How often a sleeping device looks at its battery, when it is allowed to
+  # switch itself off. Under deep sleep each look costs a wake, so fewer.
+  @light_check_ms :timer.minutes(10)
+  @deep_check_s 60 * 60
+  @low_battery 5
+
+  # A closed device that comes back sooner than this did not really suspend,
+  # and this many in a row mean it is not going to.
+  @short_suspend_s 5
+  @max_short_suspends 3
+
+  # After boot, before continuing a game: Scenic's first frame has to be out
+  # of the way before another program takes the display, and the cores are
+  # linked by a task that may still be running.
+  @resume_delay_ms 3_000
+
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   @doc """
@@ -396,7 +419,9 @@ defmodule MayonnaiOS.Launcher do
     Panel.release()
 
     Enum.each(devices(opts), &watch/1)
-    {:ok, opts |> new_state() |> reset_idle_timer()}
+    state = opts |> new_state() |> reset_idle_timer()
+    Process.send_after(self(), :resume_game, state.resume_delay_ms)
+    {:ok, state}
   end
 
   # The gamepad, the analog stick, and whatever device the sleep key is on.
@@ -538,7 +563,16 @@ defmodule MayonnaiOS.Launcher do
       # process dies asleep, the supervisor restarts it knowing nothing, and
       # knowing nothing is recoverable -- a remembered "the governor was
       # ondemand" that no longer matches the hardware is not.
-      low_power: []
+      low_power: [],
+      # What the current sleep still has to do: see `begin_sleep/1`.
+      sleep: nil,
+      lid_closed: false,
+      deep_sleep: Keyword.get(opts, :deep_sleep, DeepSleep),
+      resume: Keyword.get(opts, :resume, Resume),
+      power_off_after: Keyword.get(opts, :power_off_after, &PowerOffAfter.minutes/0),
+      battery: Keyword.get(opts, :battery, fn -> Power.values().capacity end),
+      settle_ms: Keyword.get(opts, :settle_ms, @settle_ms),
+      resume_delay_ms: Keyword.get(opts, :resume_delay_ms, @resume_delay_ms)
     }
 
   @impl GenServer
@@ -601,12 +635,15 @@ defmodule MayonnaiOS.Launcher do
   def handle_info({:input_event, _device, events}, state) do
     case lid_transition(state, events) do
       :closed ->
-        {_result, state} = enter_sleep(state)
+        {_result, state} = enter_sleep(%{state | lid_closed: true})
         {:noreply, state}
 
       :opened when state.asleep ->
-        {_result, state} = wake_up(state)
+        {_result, state} = wake_up(%{state | lid_closed: false})
         {:noreply, state}
+
+      :opened ->
+        handle_input(events, %{state | lid_closed: false})
 
       _other ->
         handle_input(events, state)
@@ -654,6 +691,41 @@ defmodule MayonnaiOS.Launcher do
 
   def handle_info({:idle_sleep, _stale_token}, state), do: {:noreply, state}
 
+  def handle_info({:sleep_check, token}, %{sleep: %{token: token} = sleep} = state) do
+    cond do
+      power_off_due?(state) ->
+        {:noreply, power_off_asleep(state)}
+
+      sleep.mode == :deep ->
+        # The count is taken here and the suspend happens one message later,
+        # so a lid that opened just before is handled first, and one that
+        # opens just after makes the kernel refuse.
+        count = state.deep_sleep.prepare()
+        send(self(), {:suspend, token, count})
+        {:noreply, state}
+
+      true ->
+        {:noreply, schedule_check(state)}
+    end
+  end
+
+  def handle_info({:suspend, token, count}, %{sleep: %{token: token}} = state),
+    do: {:noreply, suspend(state, count)}
+
+  # The device woke up between the timer firing and this message.
+  def handle_info({:sleep_check, _stale_token}, state), do: {:noreply, state}
+  def handle_info({:suspend, _stale_token, _count}, state), do: {:noreply, state}
+
+  # Somebody who has already started something else wins.
+  def handle_info(:resume_game, %{port: nil, app: nil, asleep: false} = state) do
+    case state.resume.pending() do
+      {:ok, game} -> {:noreply, resume_game(game, state)}
+      :none -> {:noreply, state}
+    end
+  end
+
+  def handle_info(:resume_game, state), do: {:noreply, state}
+
   # The program exited on its own. Name it from `running` rather than from the
   # running metadata rather than the hidden browser cursor. Ordinary launcher
   # navigation is ignored while the program owns input, and this also keeps
@@ -682,7 +754,11 @@ defmodule MayonnaiOS.Launcher do
     # before this clause returns, so the panel comes back first.
     state.flush_saves.()
 
-    state = %{state | port: nil, running: nil, output: []}
+    # A game that ended while asleep has nothing left to continue or thaw.
+    if state.sleep != nil and state.sleep.saved?, do: state.resume.discard()
+    sleep = state.sleep && %{state.sleep | saved?: false, frozen: nil}
+
+    state = %{state | port: nil, running: nil, output: [], sleep: sleep}
     {:noreply, reset_idle_timer(state)}
   end
 
@@ -1066,6 +1142,10 @@ defmodule MayonnaiOS.Launcher do
   # flag over a lit screen would swallow the next press for nothing, which is
   # the same failure as not sleeping at all plus a button that does not work.
   # `Sleep` has already logged why.
+  # Already asleep: the lid closing on a device the power key put to sleep.
+  # Entering twice would replace the undo list with an empty one.
+  defp enter_sleep(%{asleep: true} = state), do: {:ok, state}
+
   defp enter_sleep(state) do
     case Sleep.sleep() do
       :ok ->
@@ -1080,16 +1160,153 @@ defmodule MayonnaiOS.Launcher do
         # actually cost less. `LowPower.enter/0` cannot fail -- a step that
         # will not run is logged and left out of the undo list -- so there is
         # nothing here to branch on. See MayonnaiOS.LowPower.
-        state =
-          state
-          |> Map.put(:asleep, true)
-          |> Map.put(:low_power, LowPower.enter())
-          |> cancel_idle_timer()
-
-        {:ok, state}
+        {:ok, state |> Map.put(:asleep, true) |> cancel_idle_timer() |> begin_sleep()}
 
       {:error, reason} ->
         {{:error, reason}, state}
+    end
+  end
+
+  # Everything about a sleep beyond the dark panel, in an order that matters:
+  # the game is saved while it still runs, then frozen, and only then are the
+  # cores and the radio taken away.
+  #
+  # `off_at` is on `DeepSleep.clock/0`, because the VM's own timers stand still
+  # while suspended. `shorts` counts suspends that came straight back.
+  defp begin_sleep(state) do
+    deep? = state.active_files == nil and state.deep_sleep.enabled?()
+    minutes = state.power_off_after.()
+
+    sleep = %{
+      mode: if(deep?, do: :deep, else: :light),
+      token: nil,
+      off_at: minutes && state.deep_sleep.clock() + minutes * 60,
+      saved?: minutes != nil and save_game(state),
+      frozen: freeze(state),
+      shorts: 0
+    }
+
+    low_power = LowPower.enter(if deep?, do: :before_suspend, else: :all)
+    schedule_check(%{state | sleep: sleep, low_power: low_power})
+  end
+
+  defp save_game(%{port: port, running: %{game: game, commands: file}} = state)
+       when port != nil and is_binary(file) do
+    state.resume.save(game, &File.write(file, &1, [:append])) == :ok
+  end
+
+  defp save_game(_state), do: false
+
+  # Pause a game by stopping its process. Only games: anything else running
+  # behind a dark panel, a stream or a download, may be meant to go on.
+  defp freeze(%{port: port, running: %{game: _game}} = state) when port != nil do
+    with pid when is_integer(pid) <- os_pid(port),
+         :ok <- state.signals.signal("STOP", pid) do
+      pid
+    else
+      _ -> nil
+    end
+  end
+
+  defp freeze(_state), do: nil
+
+  # Also on the way to stopping it: a stopped process does not act on SIGTERM.
+  defp thaw(%{sleep: %{frozen: pid}} = state) when pid != nil do
+    _ = state.signals.signal("CONT", pid)
+    put_in(state.sleep.frozen, nil)
+  end
+
+  defp thaw(state), do: state
+
+  defp schedule_check(%{sleep: %{mode: :deep}} = state),
+    do: schedule_check(state, state.settle_ms)
+
+  defp schedule_check(%{sleep: %{off_at: nil}} = state), do: state
+
+  defp schedule_check(%{sleep: %{off_at: off_at}} = state) do
+    left = max(off_at - state.deep_sleep.clock(), 0) * 1000
+    schedule_check(state, min(left, @light_check_ms))
+  end
+
+  defp schedule_check(state, delay) do
+    token = make_ref()
+    Process.send_after(self(), {:sleep_check, token}, delay)
+    put_in(state.sleep.token, token)
+  end
+
+  defp power_off_due?(%{sleep: %{off_at: nil}}), do: false
+
+  defp power_off_due?(%{sleep: %{off_at: off_at}} = state),
+    do: state.deep_sleep.clock() >= off_at or low_battery?(state)
+
+  defp low_battery?(state) do
+    capacity = state.battery.()
+    is_integer(capacity) and capacity <= @low_battery
+  end
+
+  defp power_off_asleep(state) do
+    cond do
+      # On the charger there is nothing to save, and a copy must finish.
+      state.power_state.() in [:charging, :full] or state.active_files != nil ->
+        off_at = state.deep_sleep.clock() + div(@light_check_ms, 1000)
+        schedule_check(put_in(state.sleep.off_at, off_at))
+
+      # Unsaved progress is worth more than the battery. The core may not
+      # support save states at all, so do not come back to this either.
+      state.port != nil and not state.sleep.saved? ->
+        Logger.warning("[launcher] #{name_of(state.running)} is not saved; staying asleep")
+        schedule_check(put_in(state.sleep.off_at, nil))
+
+      true ->
+        {_result, state} = do_stop(state)
+        state = put_in(state.sleep.off_at, nil)
+        poweroff(state, "asleep long enough")
+    end
+  end
+
+  # Blocks until the device wakes, which costs nothing: the VM is suspended
+  # along with everything else.
+  defp suspend(state, count) do
+    %{woke: woke, seconds: slept} = state.deep_sleep.suspend(count, alarm(state))
+
+    # With the lid open, a second is enough to believe it: that is somebody
+    # who pressed the power key again, and the press itself never arrives.
+    short? = woke != :alarm and slept < if(state.lid_closed, do: @short_suspend_s, else: 1)
+    state = put_in(state.sleep.shorts, if(short?, do: state.sleep.shorts + 1, else: 0))
+
+    cond do
+      state.sleep.shorts >= @max_short_suspends ->
+        Logger.warning("[launcher] deep sleep is not working; sleeping lightly")
+        low_power = state.low_power ++ LowPower.enter(:after_failed_suspend)
+        state = put_in(state.sleep.mode, :light)
+        schedule_check(%{state | low_power: low_power})
+
+      # The kernel swallows the power-key press that woke it, so with the lid
+      # open, waking is the whole message. Closed, it was a charger or nothing
+      # in particular; an opening lid sends its own event during the settle.
+      woke == :alarm or short? or state.lid_closed ->
+        schedule_check(state)
+
+      true ->
+        {_result, state} = wake_up(state)
+        state
+    end
+  end
+
+  defp alarm(%{sleep: %{off_at: nil}}), do: nil
+
+  defp alarm(%{sleep: %{off_at: off_at}} = state),
+    do: (off_at - state.deep_sleep.clock()) |> max(1) |> min(@deep_check_s)
+
+  defp resume_game(game, state) do
+    with {:ok, program} <- Game.program(game.system, game.rom),
+         true <- program.game.core == game.core,
+         {:ok, args} <- state.resume.claim(game) do
+      start_program(%{program | args: args ++ program.args}, state)
+    else
+      other ->
+        Logger.warning("[launcher] cannot continue #{game.rom}: #{inspect(other)}")
+        state
     end
   end
 
@@ -1114,7 +1331,11 @@ defmodule MayonnaiOS.Launcher do
     # step separately; see MayonnaiOS.LowPower.
     LowPower.leave(state.low_power)
 
-    state = %{state | asleep: false, held: MapSet.new(), low_power: []}
+    # The game goes on from memory, so its snapshot is history.
+    if state.sleep != nil and state.sleep.saved?, do: state.resume.discard()
+    state = thaw(state)
+
+    state = %{state | asleep: false, held: MapSet.new(), low_power: [], sleep: nil}
     {Sleep.wake(), reset_idle_timer(state)}
   end
 
@@ -1471,6 +1692,19 @@ defmodule MayonnaiOS.Launcher do
     end
   end
 
+  defp start_program(%{action: :toggle_deep_sleep}, state) do
+    setting_changed(state, state.deep_sleep.toggle(), fn enabled ->
+      "Deep sleep #{if(enabled, do: "enabled", else: "disabled")}."
+    end)
+  end
+
+  defp start_program(%{action: :cycle_power_off_after}, state) do
+    setting_changed(state, PowerOffAfter.cycle(), fn
+      nil -> "Sleep never powers off."
+      minutes -> "Saves the game and powers off after #{PowerOffAfter.label(minutes)} asleep."
+    end)
+  end
+
   # The Theme row: advances `MayonnaiOS.Theme` to the next built-in theme and
   # repaints in place. Not a program and not an app -- it neither takes the
   # display nor changes what scene is showing, so `show(:home, state)` rather
@@ -1521,6 +1755,10 @@ defmodule MayonnaiOS.Launcher do
     # before the udev start below, which is a daemon and takes time.
     Panel.hold(program.name)
 
+    # A snapshot nobody continued must not come back over newer progress. The
+    # one being continued right now has already been claimed.
+    state.resume.discard()
+
     # Programs that read input through udev need the daemon running and the
     # input devices in its database first. Nothing in this application does --
     # InputEvent reads evdev directly -- but RetroArch has no other way to see
@@ -1545,14 +1783,16 @@ defmodule MayonnaiOS.Launcher do
     # device would stop responding to the gamepad entirely because one menu
     # entry was misconfigured.
     try do
+      {path, args} = command_line(program)
+
       port =
-        Port.open({:spawn_executable, String.to_charlist(program.path)}, [
+        Port.open({:spawn_executable, String.to_charlist(path)}, [
           :binary,
           :exit_status,
           :stderr_to_stdout,
           # :spawn_executable does not go through a shell and does not search
           # $PATH, so argv is passed explicitly and paths must be absolute.
-          args: program.args
+          args: args
         ])
 
       # A fresh spawn clears the previous obituary and starts a fresh tail of
@@ -1581,6 +1821,35 @@ defmodule MayonnaiOS.Launcher do
         repaint(state)
         state
     end
+  end
+
+  # A program with `:commands` reads its commands from that file as stdin.
+  #
+  # RetroArch reads stdin before every frame, and this build of it does not
+  # make stdin non-blocking first. On a port's pipe that read never returns:
+  # the panel stays black and SIGTERM goes unanswered. At the end of a file it
+  # returns at once, and a line appended later is read on the next frame.
+  #
+  # `exec`, so the port's process is the program and not a shell around it.
+  defp command_line(%{commands: file} = program) when is_binary(file) do
+    File.write!(file, "")
+
+    {"/bin/sh",
+     ["-c", ~S(f=$1; shift; exec "$@" < "$f"), "sh", file, program.path | program.args]}
+  end
+
+  defp command_line(program), do: {program.path, program.args}
+
+  defp setting_changed(state, {:ok, value}, message) do
+    browser =
+      state.browser |> Browser.refresh() |> Browser.put_message(:ok, message.(value))
+
+    browse(state, browser)
+  end
+
+  defp setting_changed(state, {:error, reason}, _message) do
+    message = "Could not save setting: #{inspect(reason)}"
+    browse(state, Browser.put_message(state.browser, :error, message))
   end
 
   # Stop the running program, and do not come back until it is actually gone.
@@ -1623,6 +1892,8 @@ defmodule MayonnaiOS.Launcher do
   defp do_stop(%{port: nil} = state), do: {:ok, state}
 
   defp do_stop(%{port: port} = state) do
+    state = thaw(state)
+
     case os_pid(port) do
       nil ->
         # No OS pid to signal: the VM has already reaped the process, so the

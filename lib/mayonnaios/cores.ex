@@ -554,6 +554,7 @@ defmodule MayonnaiOS.Cores do
       libretro_directory = "#{dir()}"
       audio_sync = "false"
       autosave_interval = "#{autosave_interval()}"
+      stdin_cmd_enable = "true"
       video_fullscreen_x = "#{width}"
       video_fullscreen_y = "#{height}"
       """ <> gamepad_binds_config()

@@ -155,6 +155,7 @@ defmodule MayonnaiOS.Programs do
       # that silently vanishes between config and launcher would look exactly
       # like the feature not working.
       needs_udev: Map.get(entry, :needs_udev, false),
+      commands: Map.get(entry, :commands),
       # Re-stat'd on every call, deliberately: firmware is immutable but the
       # data partition is not, and a cached "installed" would outlive the file.
       installed?: File.exists?(path)

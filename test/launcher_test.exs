@@ -800,6 +800,7 @@ defmodule MayonnaiOS.LauncherTest do
       tap(:btn_dpad_down)
       tap(:btn_dpad_down)
       tap(:btn_dpad_down)
+      tap(:btn_dpad_down)
 
       assert Browser.selected(Launcher.browser()).name == "Power off"
       :ok
@@ -837,10 +838,11 @@ defmodule MayonnaiOS.LauncherTest do
 
       start_supervised!({Launcher, device: "/nonexistent/event0"})
 
-      # Into System -- the last category -- and down past Diagnostics, Sleep
-      # and Automatic sleep onto the Theme row.
+      # Into System -- the last category -- and down past Diagnostics, Sleep,
+      # Automatic sleep and Save & power off onto the Theme row.
       tap(:btn_dpad_up)
       tap(:btn_b)
+      tap(:btn_dpad_down)
       tap(:btn_dpad_down)
       tap(:btn_dpad_down)
       tap(:btn_dpad_down)
@@ -926,6 +928,43 @@ defmodule MayonnaiOS.LauncherTest do
       on_exit(fn -> System.cmd("kill", ["-KILL", Integer.to_string(os_pid)]) end)
 
       os_pid
+    end
+
+    test "a program that takes commands finds none waiting, then gets one that is appended" do
+      dir = Path.join(System.tmp_dir!(), "commands-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      {commands, log} = {Path.join(dir, "commands"), Path.join(dir, "log")}
+      File.write!(commands, "LEFT_OVER\n")
+
+      # Reads stdin on every turn, as RetroArch does on every frame. On a pipe
+      # the first read would block and nothing would ever be logged.
+      script =
+        "while :; do if read c; then echo got $c; else echo frame; fi >> #{log}; sleep 0.05; done"
+
+      [program] = sh(script)
+      Application.put_env(:mayonnaios, :programs, [Map.put(program, :commands, commands)])
+      on_exit(fn -> Application.delete_env(:mayonnaios, :programs) end)
+      start_supervised!({Launcher, [device: "/nonexistent/event0", poll_ms: 10]})
+      Launcher.launch()
+      Launcher.launch()
+      os_pid = Launcher.os_pid()
+      on_exit(fn -> System.cmd("kill", ["-KILL", Integer.to_string(os_pid)]) end)
+
+      assert logged?(log, "frame")
+      File.write!(commands, "SAVE_STATE\n", [:append])
+      assert logged?(log, "got SAVE_STATE")
+      refute File.read!(log) =~ "LEFT_OVER"
+      assert Launcher.stop_program() == :ok
+      assert gone?(os_pid)
+    end
+
+    defp logged?(log, text, attempts \\ 200) do
+      cond do
+        match?({:ok, _}, File.read(log)) and File.read!(log) =~ text -> true
+        attempts == 0 -> false
+        true -> Process.sleep(10) && logged?(log, text, attempts - 1)
+      end
     end
 
     defp drain_observations(acc) do

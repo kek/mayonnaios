@@ -97,6 +97,7 @@ defmodule MayonnaiOS.BrowserTest do
                "Diagnostics",
                "Sleep",
                "Automatic sleep: on",
+               "Save & power off: off",
                "Theme",
                "Power off"
              ]
@@ -128,6 +129,7 @@ defmodule MayonnaiOS.BrowserTest do
                :diagnostics,
                :sleep,
                :toggle_auto_sleep,
+               :cycle_power_off_after,
                :cycle_theme,
                :poweroff
              ]

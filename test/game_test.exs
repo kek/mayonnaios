@@ -118,6 +118,36 @@ defmodule MayonnaiOS.GameTest do
     assert context.rom in lines
   end
 
+  test "a game saved before a power-off is continued at the next start, once", context do
+    root = Path.join(Path.dirname(context.retroarch), "resume-state")
+    Application.put_env(:mayonnaios, :resume_dir, Path.join(root, "resume"))
+    Application.put_env(:mayonnaios, :retroarch_state_dir, Path.join(root, "states"))
+
+    on_exit(fn ->
+      Application.delete_env(:mayonnaios, :resume_dir)
+      Application.delete_env(:mayonnaios, :retroarch_state_dir)
+    end)
+
+    File.mkdir_p!(Path.join(root, "states/Fake"))
+    {:ok, program} = Game.program("snes", context.rom)
+
+    write = fn _command ->
+      File.write!(Path.join(root, "states/Fake/chrono.state"), <<"RASTATE", 1, "END ", 0::32>>)
+    end
+
+    :ok = MayonnaiOS.Resume.save(program.game, write)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        start_supervised!({Launcher, device: "/nonexistent/event0", resume_delay_ms: 0})
+        assert eventually(fn -> Launcher.obituary() end)
+      end)
+
+    assert log =~ "#{context.retroarch} -e 0 --appendconfig shared.cfg -L #{context.core}"
+    assert File.exists?(Path.join(root, "states/Fake/chrono.state0.entry"))
+    assert MayonnaiOS.Resume.pending() == :none
+  end
+
   test "A on a recognized ROM in Files launches it too", context do
     start_supervised!({Launcher, device: "/nonexistent/event0"})
 

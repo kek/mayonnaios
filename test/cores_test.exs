@@ -317,6 +317,7 @@ defmodule MayonnaiOS.CoresTest do
       assert :ok = Cores.write_append_config()
 
       assert File.read!(Cores.append_config()) =~ ~s(audio_sync = "false")
+      assert File.read!(Cores.append_config()) =~ ~s(stdin_cmd_enable = "true")
     end
 
     test "asks for the panel's own video mode" do
