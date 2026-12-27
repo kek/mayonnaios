@@ -2,8 +2,8 @@
 
 # MayonnaiOS
 
-MayonnaiOS is firmware for the **Anbernic RG40XXV handheld**: a focused launcher,
-device tools, sandboxed Lua apps called Pickles, and independently installed
+MayonnaiOS is firmware for the **Anbernic RG40XXV and RG SP handhelds**: a focused
+launcher, device tools, sandboxed Lua apps called Pickles, and independently installed
 RetroArch cores and programs. These pages describe the current source tree. There
 is **no supported prebuilt firmware image**; building from source is the only
 supported installation route.
@@ -15,10 +15,13 @@ supported installation route.
 
 > ## Build and flash
 >
-> Starting with an RG40XXV? [Follow the source-build procedure][build]. It requires
-> firmware credentials, an SSH public key, and the RG40XXV board-support repository.
+> Starting with an RG40XXV or RG SP? [Follow the source-build procedure][build]. It
+> requires firmware credentials, an SSH public key, and the board-support repository
+> for your handheld.
 
 ## What the status words mean
+
+They describe the RG40XXV. The RG SP is newer and less tested.
 
 Status is always written in text as well as styled visually.
 

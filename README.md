@@ -1,13 +1,19 @@
 # MayonnaiOS
 
-MayonnaiOS is firmware for the **Anbernic RG40XXV handheld**, built with Elixir
-and [Nerves](https://nerves-project.org/). It provides a launcher, device tools,
+MayonnaiOS is firmware for the **Anbernic RG40XXV and RG SP handhelds**, built
+with Elixir and [Nerves](https://nerves-project.org/). It provides a launcher, device tools,
 sandboxed Lua apps called Pickles, and independently installed RetroArch cores
-and native programs. The RG40XXV is the only supported physical target; host and
-other Mix targets are development or dependency scaffolding, not supported
-products.
+and native programs. Host and other Mix targets are development or dependency
+scaffolding, not supported products.
+
+| Handheld | `MIX_TARGET` | Board support |
+|---|---|---|
+| Anbernic RG40XXV | `rg40xxv` | [`nerves_system_rg40xxv`](https://github.com/kek/nerves_system_rg40xxv) |
+| Anbernic RG SP | `rgsp` | [`nerves_system_rgsp`](https://github.com/kek/nerves_system_rgsp) |
 
 ## Status
+
+On the RG40XXV:
 
 - **Verified:** 640×480 display and GPU support, controls, audio, battery and
   thermal readings, WiFi settings, both SD slots, RetroArch/core/save behavior,
@@ -19,8 +25,12 @@ products.
   not been claimed.
 - **Unsupported:** outbound Bluetooth pairing and Bluetooth audio.
 
+The RG SP is newer and less tested. The launcher, RetroArch, WiFi, networking
+over the USB cable, restarts and updates over WiFi have run on one. Treat
+everything else as untested there.
+
 See the [complete hardware status matrix](https://kek.github.io/mayonnaios/hardware-status.html)
-for evidence and limitations. These statuses describe current `trunk`; installed
+for RG40XXV evidence and limitations. These statuses describe current `trunk`; installed
 firmware may differ.
 
 ## Documentation
@@ -41,11 +51,10 @@ The canonical documentation is <https://kek.github.io/mayonnaios/> (start at
 
 There is **no supported prebuilt firmware image**. Source builds require Elixir
 `~> 1.20` with compatible Erlang/OTP, Nerves host tools, an SSH public key in
-`~/.ssh`, and
-[`nerves_system_rg40xxv`](https://github.com/kek/nerves_system_rg40xxv) checked
-out at `../nerves_system_rg40xxv`.
+`~/.ssh`, and the board support repository for your handheld checked out next to
+this one: `../nerves_system_rg40xxv` or `../nerves_system_rgsp`.
 
-WiFi is the only verified remote-access path. Set correct initial credentials
+WiFi is the only remote-access path verified on both. Set correct initial credentials
 before building; bad credentials can leave the device unreachable and require
 reflashing. Do not rely on USB recovery: gadget setup exists, but
 RG40XXV cable enumeration has not been observed.
@@ -53,7 +62,7 @@ RG40XXV cable enumeration has not been observed.
 ```sh
 export MAYONNAIOS_WIFI_SSID="your-ssid"
 export MAYONNAIOS_WIFI_PSK="your-psk"
-export MIX_TARGET=rg40xxv
+export MIX_TARGET=rg40xxv   # or rgsp
 mix deps.get
 mix firmware
 mix burn
@@ -68,7 +77,8 @@ before writing media or uploading later firmware.
 | Repository | Responsibility |
 |---|---|
 | [`mayonnaios`](https://github.com/kek/mayonnaios) | This OTP application, launcher, firmware assembly, bundle/core catalogue, and documentation |
-| [`nerves_system_rg40xxv`](https://github.com/kek/nerves_system_rg40xxv) | Board support, kernel, device tree, U-Boot, Buildroot, fwup layout, and target sysroot |
+| [`nerves_system_rg40xxv`](https://github.com/kek/nerves_system_rg40xxv) | RG40XXV board support: kernel, device tree, U-Boot, Buildroot, fwup layout, and target sysroot |
+| [`nerves_system_rgsp`](https://github.com/kek/nerves_system_rgsp) | The same for the RG SP |
 | [`mayonnaios_bundles`](https://github.com/kek/mayonnaios_bundles) | Cross-built RetroArch, cores, Moonlight, and published native artifacts |
 
 See [repository responsibilities](https://kek.github.io/mayonnaios/repositories.html)
@@ -103,7 +113,7 @@ MIX_TARGET=host mix test
 MIX_TARGET=host iex -S mix
 ```
 
-The host UI is a development aid, not RG40XXV hardware evidence. See
+The host UI is a development aid, not hardware evidence. See
 [development](https://kek.github.io/mayonnaios/development.html) and
 [contributing](https://kek.github.io/mayonnaios/contributing.html) for the full
 workflow.

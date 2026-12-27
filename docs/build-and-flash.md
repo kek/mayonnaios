@@ -52,8 +52,8 @@ bypassing the guard.
 
 The same steps with `MIX_TARGET=rgsp` build firmware for the Anbernic RG SP
 against [`nerves_system_rgsp`](https://github.com/kek/nerves_system_rgsp),
-checked out at `../nerves_system_rgsp`. The build succeeds, but MayonnaiOS has
-not yet been run on RG SP hardware; see the
+checked out at `../nerves_system_rgsp`. It runs on RG SP hardware, but less
+of it has been tested there than on the RG40XXV; see the
 [port plan](https://github.com/kek/mayonnaios/blob/trunk/docs/rgsp-port-plan.md).
 Write it only to a spare card, never the stock OS card.
 
