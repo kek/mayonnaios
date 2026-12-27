@@ -14,9 +14,11 @@ defmodule MayonnaiOS.SystemInfo do
 
     * the app version is the OTP release's own, via
       `MayonnaiOS.Update.running_version/0`
-    * the firmware line is `Nerves.Runtime.KV`'s active-slot metadata: the
+    * the firmware line is `Nerves.Runtime.KV`'s metadata for the running slot: the
       version fwup stamped and which slot (a or b) is running -- the fact
-      that says whether the last update actually took
+      that says whether the last update actually took. The slot comes from
+      the kernel's own `root=`: `nerves_fw_active` is the slot the *next*
+      start will use, and the two differ between an update and its restart
     * the build is the firmware's fwup UUID, shortened to its first eight
       characters: two devices reading the same eight characters are running
       byte-identical firmware, which no version number can promise
@@ -49,8 +51,8 @@ defmodule MayonnaiOS.SystemInfo do
 
     * `:version` -- `fn -> String.t() end`, default
       `MayonnaiOS.Update.running_version/0`
-    * `:kv` -- `fn -> map end` of active-slot firmware metadata plus
-      `"nerves_fw_active"`, default `Nerves.Runtime.KV`
+    * `:kv` -- `fn -> map end` of the running slot's firmware metadata
+      plus `"nerves_fw_active"` and `"running_slot"`, default `Nerves.Runtime.KV`
     * `:uptime_ms` -- `fn -> non_neg_integer end`, default the VM's wall
       clock
     * `:address` -- `fn -> {interface, address} | nil end`, default the
@@ -87,16 +89,52 @@ defmodule MayonnaiOS.SystemInfo do
 
   # -- firmware ---------------------------------------------------------------
 
-  # Active-slot metadata under its bare names, plus which slot is active.
+  # The running slot's metadata under its bare names, plus both slots' names.
   # `Nerves.Runtime.KV` already answers with empties when it is not running;
   # the rescue is for a host image without the module at all.
   defp read_kv do
-    Nerves.Runtime.KV.get_all_active()
-    |> put_present("nerves_fw_active", Nerves.Runtime.KV.get("nerves_fw_active"))
+    cmdline =
+      case File.read("/proc/cmdline") do
+        {:ok, contents} -> contents
+        {:error, _reason} -> ""
+      end
+
+    firmware_facts(Nerves.Runtime.KV.get_all(), cmdline)
   rescue
     _error -> %{}
   catch
     :exit, _reason -> %{}
+  end
+
+  @doc """
+  Pick the running slot's facts out of the whole U-Boot environment.
+
+  `cmdline` is `/proc/cmdline`. A root partition that is neither slot falls
+  back to the active one, which is right except just after an update.
+  """
+  @spec firmware_facts(map(), String.t()) :: map()
+  def firmware_facts(kv, cmdline) do
+    active = kv["nerves_fw_active"]
+    running = running_slot(cmdline) || active
+    prefix = "#{running}."
+
+    facts =
+      for {key, value} <- kv, String.starts_with?(key, prefix), into: %{} do
+        {String.replace_prefix(key, prefix, ""), value}
+      end
+
+    facts
+    |> put_present("nerves_fw_active", active)
+    |> put_present("running_slot", running)
+  end
+
+  # fwup.conf's layout, the same on every supported board: p2 is a, p3 is b.
+  defp running_slot(cmdline) do
+    case Regex.run(~r/(?:^|\s)root=\/dev\/mmcblk\d+p([23])(?:\s|$)/, cmdline) do
+      [_, "2"] -> "a"
+      [_, "3"] -> "b"
+      nil -> nil
+    end
   end
 
   defp put_present(map, _key, nil), do: map
@@ -107,6 +145,10 @@ defmodule MayonnaiOS.SystemInfo do
   end
 
   defp firmware_line(_kv), do: nil
+
+  defp slot_words(%{"running_slot" => running, "nerves_fw_active" => next})
+       when running != next,
+       do: ", slot #{running} (next: #{next})"
 
   defp slot_words(%{"nerves_fw_active" => slot}) when slot not in [nil, ""], do: ", slot #{slot}"
   defp slot_words(_kv), do: ""

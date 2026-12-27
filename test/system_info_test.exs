@@ -59,6 +59,27 @@ defmodule MayonnaiOS.SystemInfoTest do
       refute Enum.any?(lines, &(&1 =~ "build"))
     end
 
+    test "after an update, says the running slot and the next one" do
+      kv = %{
+        "nerves_fw_active" => "b",
+        "a.nerves_fw_version" => "0.1.0",
+        "a.nerves_fw_uuid" => "aaaaaaaa-0000",
+        "b.nerves_fw_version" => "0.2.0",
+        "b.nerves_fw_uuid" => "bbbbbbbb-0000"
+      }
+
+      facts = SystemInfo.firmware_facts(kv, "console=tty0 root=/dev/mmcblk0p2 rootwait\n")
+      lines = panel(kv: fn -> facts end).lines
+      assert "firmware 0.1.0, slot a (next: b)" in lines
+      assert "build aaaaaaaa" in lines
+
+      facts = SystemInfo.firmware_facts(kv, "root=/dev/mmcblk0p3 rootwait")
+      assert "firmware 0.2.0, slot b" in panel(kv: fn -> facts end).lines
+
+      facts = SystemInfo.firmware_facts(kv, "root=/dev/sda1")
+      assert "firmware 0.2.0, slot b" in panel(kv: fn -> facts end).lines
+    end
+
     test "a version without a slot is still said" do
       lines = panel(kv: fn -> %{"nerves_fw_version" => "0.2.0"} end).lines
       assert "firmware 0.2.0" in lines
