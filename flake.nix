@@ -58,6 +58,7 @@
         name = "mayonnaios-${target}";
         targetPkgs = p: common ++ (with p; [
           stdenv.cc.cc.lib zlib ncurses openssl
+          libmd libb2 # fwup's, in a system built on another distro
           bash coreutils diffutils file findutils gawk gnugrep gnused patch
           bc cpio curl perl python3 rsync unzip wget which xz
         ]);
