@@ -227,6 +227,7 @@ defmodule MayonnaiOS.Launcher do
     PowerOffAfter,
     Resume,
     Sleep,
+    SleepLog,
     Splash,
     Theme
   }
@@ -571,6 +572,7 @@ defmodule MayonnaiOS.Launcher do
       resume: Keyword.get(opts, :resume, Resume),
       power_off_after: Keyword.get(opts, :power_off_after, &PowerOffAfter.minutes/0),
       battery: Keyword.get(opts, :battery, fn -> Power.values().capacity end),
+      sleep_log: Keyword.get(opts, :sleep_log, &SleepLog.note/2),
       settle_ms: Keyword.get(opts, :settle_ms, @settle_ms),
       resume_delay_ms: Keyword.get(opts, :resume_delay_ms, @resume_delay_ms)
     }
@@ -1187,6 +1189,7 @@ defmodule MayonnaiOS.Launcher do
     }
 
     low_power = LowPower.enter(if deep?, do: :before_suspend, else: :all)
+    state.sleep_log.(:sleep, mode: sleep.mode, power_off_after: minutes)
     schedule_check(%{state | sleep: sleep, low_power: low_power})
   end
 
@@ -1260,6 +1263,7 @@ defmodule MayonnaiOS.Launcher do
       true ->
         {_result, state} = do_stop(state)
         state = put_in(state.sleep.off_at, nil)
+        state.sleep_log.(:power_off, [])
         poweroff(state, "asleep long enough")
     end
   end
@@ -1267,7 +1271,9 @@ defmodule MayonnaiOS.Launcher do
   # Blocks until the device wakes, which costs nothing: the VM is suspended
   # along with everything else.
   defp suspend(state, count) do
+    state.sleep_log.(:suspend, [])
     %{woke: woke, seconds: slept} = state.deep_sleep.suspend(count, alarm(state))
+    state.sleep_log.(:resume, slept: slept, woke: woke)
 
     # With the lid open, a second is enough to believe it: that is somebody
     # who pressed the power key again, and the press itself never arrives.
@@ -1277,6 +1283,7 @@ defmodule MayonnaiOS.Launcher do
     cond do
       state.sleep.shorts >= @max_short_suspends ->
         Logger.warning("[launcher] deep sleep is not working; sleeping lightly")
+        state.sleep_log.(:light_instead, [])
         low_power = state.low_power ++ LowPower.enter(:after_failed_suspend)
         state = put_in(state.sleep.mode, :light)
         schedule_check(%{state | low_power: low_power})
@@ -1330,6 +1337,8 @@ defmodule MayonnaiOS.Launcher do
     # framebuffer was left holding. `leave/1` is always :ok and rescues each
     # step separately; see MayonnaiOS.LowPower.
     LowPower.leave(state.low_power)
+
+    if state.sleep != nil, do: state.sleep_log.(:wake, mode: state.sleep.mode)
 
     # The game goes on from memory, so its snapshot is history.
     if state.sleep != nil and state.sleep.saved?, do: state.resume.discard()

@@ -96,6 +96,7 @@ defmodule MayonnaiOS.LauncherSleepTest do
          settle_ms: 5,
          resume_delay_ms: 0,
          flush_saves: fn -> :ok end,
+         sleep_log: fn event, fields -> Stub.tell({:log, event, fields}) end,
          poweroff: fn -> send(test, :poweroff) end
        ]
        |> Keyword.merge(opts)}
@@ -214,6 +215,10 @@ defmodule MayonnaiOS.LauncherSleepTest do
     assert_receive {:suspend, 3600}
     Stub.set(clock: 120 * 60)
     assert_receive :poweroff
+    assert_received {:log, :sleep, [mode: :deep, power_off_after: 120]}
+    assert_received {:log, :suspend, []}
+    assert_received {:log, :resume, [slept: 3600, woke: :alarm]}
+    assert_received {:log, :power_off, []}
   end
 
   test "a power-key wake turns the screen back on", %{backlight: backlight} do
@@ -222,6 +227,7 @@ defmodule MayonnaiOS.LauncherSleepTest do
     :ok = Launcher.sleep()
     assert_receive {:suspend, nil}
     refute Launcher.asleep?()
+    assert_received {:log, :wake, [mode: :deep]}
     assert File.read!(backlight) == "1"
   end
 
@@ -247,6 +253,7 @@ defmodule MayonnaiOS.LauncherSleepTest do
       end)
 
     assert log =~ "sleeping lightly"
+    assert_received {:log, :light_instead, []}
     assert Launcher.asleep?()
     assert :sys.get_state(Launcher).sleep.mode == :light
   end
